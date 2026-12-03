@@ -1,0 +1,33 @@
+name: Release
+
+# CD: cada tag vX.Y.Z testa de novo, monta o pacote e publica a release sozinha. Não implanta na AWS.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+      - run: bash ferramentas/empacotar.sh && cd build && zip -qr ../lambda.zip .
+      - name: Publicar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          arquivos="lambda.zip infra/template.yaml docs/decisoes.md"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $arquivos --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" $arquivos --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
