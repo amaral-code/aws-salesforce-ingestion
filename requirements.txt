@@ -1,0 +1,4 @@
+# o que vai no pacote da Lambda (boto3 já vem no ambiente)
+pyarrow==26.0.1
+simple-salesforce==1.12.11
+tzdata
