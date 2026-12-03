@@ -6,7 +6,7 @@
 
 Uma função Lambda que copia, todo dia, as oportunidades e os leads que mudaram no Salesforce para Parquet no S3. Dados sintéticos; a NovaTech é fictícia. É o projeto 05 da série.
 
-> **Nunca rodou na AWS de verdade.** A AWS dos testes é simulada (moto). O Salesforce foi lido de verdade uma vez, numa org de desenvolvimento.
+> **Rodou na AWS em 03/12/2026**, lendo uma org de desenvolvimento do Salesforce. A AWS dos testes é simulada (moto).
 
 ## Problema
 
@@ -52,14 +52,24 @@ As [decisões e os cenários](docs/decisoes.md) foram escritos antes do código.
 
 Fui eu que escolhi os cenários, e para mostrar a diferença: a tabela não diz com que frequência eles acontecem.
 
-**2. Leitura da org de verdade** (Salesforce real, S3 simulado), em 03/12/2026:
+**2. Na AWS de verdade**, em us-east-2. Cada linha do S3 foi comparada com a org pelo `Id`, etapa ou status, valor e marca de apagado:
 
-| Objeto | Linhas no Parquet | Na org | Apagados | Tamanho |
+| Objeto | Linhas no S3 | Iguais à org | Apagados | Tamanho |
 | --- | ---: | ---: | ---: | ---: |
 | Opportunity | 1.902 | 1.902 | 8 | 35 KB |
 | Lead | 6.376 | 6.376 | 29 | 69 KB |
 
-A segunda volta leu zero linhas. Quem usa a consulta comum não veria os 37 apagados.
+Quem usa a consulta comum não veria os 37 apagados.
+
+| O quê | Medido |
+| --- | --- |
+| Primeira carga, 8.278 linhas | 4,3 s |
+| Segunda, sem mudança | 0,8 s e zero linhas |
+| Memória | 207 MB de 512 MB |
+| Partida a frio, pacote de 194 MB | 1,5 s |
+| Sem o segredo, de propósito | 3 tentativas, mensagem na fila em menos de 3 minutos, alarme tocou |
+
+A primeira execução agendada, às 3h, também falhou assim: o segredo só foi preenchido minutos depois. A carga acima foi chamada à mão.
 
 **3. Permissão mínima testada.** A política do template é aplicada na AWS simulada: a função roda com ela e para quando se tira qualquer um dos quatro acessos a dados. Apagar, ler a bronze, gravar fora da pasta e gravar em outro balde são recusados.
 
@@ -67,9 +77,9 @@ A segunda volta leu zero linhas. Quem usa a consulta comum não veria os 37 apag
 
 ## Limites
 
-- **AWS simulada.** Custo, tempo na Lambda e a implantação do template não foram medidos. O `cfn-lint` aprova o template, mas isso não é implantar.
-- **O `simple-salesforce` só falou com um Salesforce falso.** Na leitura da org, quem consultou foi a CLI, para este código nunca ver o token.
-- **O moto não confere tudo:** no Secrets Manager ele olha a ação, não o recurso. E `s3:ListBucket`, que na AWS evita um 403 na primeira execução, não tem teste.
+- **Duas execuções seguidas, num dia só.** A carga diária com mudança de verdade e o custo real ainda não foram medidos.
+- **O aplicativo do Salesforce roda com um usuário administrador.** Um usuário de integração, só de leitura, seria o certo.
+- **O moto não confere tudo:** no Secrets Manager ele olha a ação, não o recurso. `s3:ListBucket` não tem teste; na AWS, a primeira execução, ainda sem marca, funcionou.
 - **Transação com mais de 35 minutos** ainda seria perdida, e registro que sai da lixeira antes da leitura também.
 - **A bronze repete linhas** de propósito. Quem consome precisa ficar com a última versão por `Id` (projeto 06).
 - **Campo novo não entra sozinho:** precisa ir para a lista.
@@ -106,13 +116,13 @@ Depois, preencha o segredo no console com `consumer_key`, `consumer_secret` e `d
 
 ## English
 
-A Lambda function that copies changed Salesforce opportunities and leads to partitioned Parquet on S3 every day, for NovaTech, a fictional B2B SaaS. Project 05 of a series. **It has never run on real AWS:** tests use a simulated AWS (moto); Salesforce was read for real once, from a developer org.
+A Lambda function that copies changed Salesforce opportunities and leads to partitioned Parquet on S3 every day, for NovaTech, a fictional B2B SaaS. Project 05 of a series. **It ran on real AWS on 2026-12-03**, reading a Salesforce developer org; tests use a simulated AWS (moto).
 
 **Problem.** "Ask for what changed since the last run" silently loses records.
 
 **Solution.** `SystemModstamp` windows with a 5-minute lag and 30-minute overlap, `queryAll` for deletions, data written before the watermark, optimistic locking on the watermark, typed column list without personal data, least-privilege IAM, failure queue, error and silence alarms, and a US$ 5 budget alarm.
 
-**Result.** In 10 scenarios the lake matches Salesforce in **10 of 10**, versus 4 of 10 for the naive load (I picked the scenarios to expose the difference; they say nothing about frequency). Reading the real org matched exactly: 1,902 opportunities and 6,376 leads, including 37 deleted ones, and zero rows on the second run. The IAM policy is enforced in tests: the function stops if any of its four data permissions is removed. Seven deliberate code mutations were all caught. Not measured: cost, Lambda duration and actual deployment; transactions longer than 35 minutes would still be lost.
+**Result.** In 10 scenarios the lake matches Salesforce in **10 of 10**, versus 4 of 10 for the naive load (I picked the scenarios to expose the difference; they say nothing about frequency). On real AWS every row matched the org: 1,902 opportunities and 6,376 leads, including 37 deleted ones, in 4.3 s and 207 MB; the second run read zero rows. The first scheduled run failed because the secret was not filled in yet, so this load was started by hand. The IAM policy is enforced in tests: the function stops if any of its four data permissions is removed. Seven deliberate code mutations were all caught. Not measured: cost and a daily load with real changes; transactions longer than 35 minutes would still be lost.
 
 ## Licença · License
 
