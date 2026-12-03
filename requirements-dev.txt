@@ -1,0 +1,6 @@
+-r requirements.txt
+boto3==1.44.18
+cfn-lint==1.61.0
+moto[iam,s3,secretsmanager,sts]==5.2.6
+pytest==9.2.0
+responses==0.26.3
