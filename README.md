@@ -6,7 +6,7 @@
 
 Uma função Lambda que copia, todo dia, as oportunidades e os leads que mudaram no Salesforce para Parquet no S3. Dados sintéticos; a NovaTech é fictícia. É o projeto 05 da série.
 
-> **Rodou na AWS em 03/12/2026**, lendo uma org de desenvolvimento do Salesforce. A AWS dos testes é simulada (moto).
+> **Funcionando na AWS desde 03/12/2026**, lendo uma org de desenvolvimento do Salesforce. A AWS dos testes é simulada (moto).
 
 ## Problema
 
@@ -31,6 +31,15 @@ EventBridge (3h, Brasília) → Lambda → Salesforce (SOQL, queryAll)
 | lista fixa de campos com tipo, sem dado pessoal | contrato claro, e o lago não guarda nome, e-mail nem telefone de lead |
 
 As [decisões e os cenários](docs/decisoes.md) foram escritos antes do código.
+
+## No ar
+
+| | |
+| --- | --- |
+| Serviços da AWS | Lambda, S3, EventBridge Scheduler, Secrets Manager, SQS, SNS, CloudWatch, Budgets e CloudFormation |
+| Região | us-east-2 |
+| Estado em 03/12/2026 | a agenda diária das 3h está ligada; a carga já conferida foi chamada à mão |
+| Até quando | plano gratuito da AWS, que termina em junho de 2027 (antes, se o crédito acabar); depois a conta fecha, e os templates recriam tudo |
 
 ## Resultado
 
@@ -116,7 +125,7 @@ Depois, preencha o segredo no console com `consumer_key`, `consumer_secret` e `d
 
 ## English
 
-A Lambda function that copies changed Salesforce opportunities and leads to partitioned Parquet on S3 every day, for NovaTech, a fictional B2B SaaS. Project 05 of a series. **It ran on real AWS on 2026-12-03**, reading a Salesforce developer org; tests use a simulated AWS (moto).
+A Lambda function that copies changed Salesforce opportunities and leads to partitioned Parquet on S3 every day, for NovaTech, a fictional B2B SaaS. Project 05 of a series. **Live on AWS since 2026-12-03** (free plan, expected to last until June 2027), reading a Salesforce developer org; tests use a simulated AWS (moto).
 
 **Problem.** "Ask for what changed since the last run" silently loses records.
 
