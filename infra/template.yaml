@@ -1,0 +1,241 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Salesforce para S3, uma vez por dia
+
+Parameters:
+  EmailDoAlarme:
+    Type: String
+    Description: Recebe o alarme de erro e o de orcamento
+
+Resources:
+  Balde:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: versoes-antigas
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+
+  BaldeSoComTLS:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Balde
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !Sub "${Balde.Arn}"
+              - !Sub "${Balde.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # nasce vazio: quem tem a credencial digita no console, e ela nunca passa pelo template
+  Segredo:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: "consumer_key, consumer_secret e domain do aplicativo do Salesforce"
+
+  Papel:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ingestao
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: GravarDados
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${Balde.Arn}/bronze/salesforce/*"
+              - Sid: LerMarca
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${Balde.Arn}/estado/*"
+              - Sid: GravarMarca
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${Balde.Arn}/estado/*"
+              # sem isto, marca que ainda nao existe responde 403 em vez de 404
+              - Sid: SaberSeAMarcaExiste
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "${Balde.Arn}"
+              - Sid: LerCredencial
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub "${Segredo}"
+              - Sid: Registrar
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${Registro.Arn}"
+              - Sid: AvisarFalha
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !Sub "${Falhas.Arn}"
+
+  Registro:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RetentionInDays: 30
+
+  Falhas:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  Funcao:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Architectures: [x86_64]
+      Handler: ingestao.app.handler
+      Code: ../build
+      Role: !Sub "${Papel.Arn}"
+      MemorySize: 512
+      Timeout: 600
+      EphemeralStorage:
+        Size: 512
+      LoggingConfig:
+        LogGroup: !Ref Registro
+      Environment:
+        Variables:
+          BALDE: !Ref Balde
+          SEGREDO: !Ref Segredo
+
+  Tentativas:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Funcao
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      DestinationConfig:
+        OnFailure:
+          Destination: !Sub "${Falhas.Arn}"
+
+  PapelDaAgenda:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: chamar
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "${Funcao.Arn}"
+
+  Agenda:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(0 3 * * ? *)
+      ScheduleExpressionTimezone: America/Sao_Paulo
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn: !Sub "${Funcao.Arn}"
+        RoleArn: !Sub "${PapelDaAgenda.Arn}"
+
+  Avisos:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref EmailDoAlarme
+
+  AlarmeDeErro:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Funcao
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Avisos]
+
+  # funcao que nem roda nao da erro: este alarme toca se passar um dia sem execucao
+  AlarmeDeSilencio:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Funcao
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Avisos]
+
+  Orcamento:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: 5
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 50
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref EmailDoAlarme
