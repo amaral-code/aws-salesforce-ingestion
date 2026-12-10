@@ -4,6 +4,7 @@ import os
 from datetime import UTC, datetime
 
 import boto3
+from botocore.exceptions import ClientError
 
 from . import destino, salesforce
 from .janela import janela, soql
@@ -27,9 +28,13 @@ def executar(agora: datetime, balde: str, segredo: str) -> list[dict]:
             feitos.append(copiar(sf, s3, balde, objeto, agora))
             print(json.dumps(feitos[-1]))
         except Exception as e:  # um objeto quebrado não para o outro
-            # o texto do erro pode repetir dado: só o tipo vai para o log
-            falhas.append(f"{objeto}: {type(e).__name__}")
-            print(json.dumps({"objeto": objeto, "erro": type(e).__name__}))
+            # o texto do erro pode repetir dado: vai o tipo e, se for da AWS, o código (PreconditionFailed,
+            # AccessDenied...), que diz a causa sem levar nome de balde nem chave
+            linha = {"objeto": objeto, "erro": type(e).__name__}
+            if isinstance(e, ClientError):
+                linha["codigo"] = e.response.get("Error", {}).get("Code", "?")
+            falhas.append(f"{objeto}: {linha['erro']}" + (f" {linha['codigo']}" if "codigo" in linha else ""))
+            print(json.dumps(linha))
     if falhas:
         raise RuntimeError("; ".join(falhas))
     return feitos
