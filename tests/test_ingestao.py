@@ -94,3 +94,18 @@ def test_handler_le_o_ambiente(lago, sf, monkeypatch):
     monkeypatch.setenv("SEGREDO", SEGREDO)
     assert [x["linhas"] for x in app.handler({}, None)] == [0, 0]
     assert boto3.client("s3").list_objects_v2(Bucket=BALDE)["KeyCount"] == 2
+
+
+@pytest.mark.xfail(strict=True, reason="achado em 10/12/2026: o log só tem o tipo do erro")
+@pytest.mark.parametrize("codigo", ["PreconditionFailed", "AccessDenied", "NoSuchBucket"])
+def test_log_diz_qual_erro_da_aws_sem_levar_a_mensagem(lago, sf, capsys, monkeypatch, codigo):
+    # só o tipo ia para o log: conflito de marca, permissão e balde sumido viravam todos "ClientError".
+    # O código da AWS não leva dado; a mensagem pode levar (nome do balde, chave), e continua fora
+    def falha(s3, balde, objeto, ate, etag):
+        raise ClientError({"Error": {"Code": codigo, "Message": "s3://novatech-lago/estado/x.json"}}, "PutObject")
+    monkeypatch.setattr(destino, "gravar_marca", falha)
+    with pytest.raises(RuntimeError, match=f"Opportunity: ClientError {codigo}"):
+        app.executar(sf.agora, BALDE, SEGREDO)
+    log = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert {"objeto": "Lead", "erro": "ClientError", "codigo": codigo} in log
+    assert not any("novatech-lago" in json.dumps(x) for x in log)
